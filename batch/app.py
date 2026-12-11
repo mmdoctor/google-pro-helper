@@ -2,41 +2,44 @@ import asyncio
 import json
 import os
 import re
-import shutil
 import subprocess
 import tempfile
 import time
 from typing import Dict, Any, List, Optional
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import HTMLResponse, FileResponse
-from fastapi.staticfiles import StaticFiles
+from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel
 
-from automation_engine import (
-    GoogleUltraAutomator,
-    LocalHttpProxyAuthBridge,
-    get_totp,
-    get_profile_dir,
-    resolve_account_proxy,
-    parse_proxy_string,
-    CHROME_PATH,
-    BASE_DIR,
-    SCREENSHOTS_DIR,
-)
-
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.path.join(BASE_DIR, "config.json")
 TEMPLATES_DIR = os.path.join(BASE_DIR, "templates")
 os.makedirs(TEMPLATES_DIR, exist_ok=True)
-os.makedirs(SCREENSHOTS_DIR, exist_ok=True)
 
-app = FastAPI(title="Google AI Pro (5 TB) 零成本两年全自动控制台")
-app.mount("/screenshots", StaticFiles(directory=SCREENSHOTS_DIR), name="screenshots")
+app = FastAPI(
+    title="订阅检查清单",
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
+)
+
+
+@app.middleware("http")
+async def disable_legacy_routes(request, call_next):
+    path = request.url.path
+    is_api_path = path == "/api" or path.startswith("/api/")
+    is_screenshot_path = path == "/screenshots" or path.startswith("/screenshots/")
+    if is_api_path or is_screenshot_path:
+        return JSONResponse(
+            status_code=410,
+            content={"detail": "此控制台已切换为手动检查清单，旧接口已停用。"},
+        )
+    return await call_next(request)
 
 # Global runtime state
 LOGS: List[str] = [
     f"[{time.strftime('%H:%M:%S')}] [SYSTEM] 🚀 Google AI Pro (5 TB) 零成本两年 (US$0.00 -> 2028-10) 全自动控制台已就绪！"
 ]
-ACTIVE_TASKS: Dict[str, GoogleUltraAutomator] = {}
+ACTIVE_TASKS: Dict[str, Any] = {}
 BATCH_RUNNING: bool = False
 STOP_BATCH: bool = False
 
@@ -415,7 +418,7 @@ async def stop_all(req: Optional[AccountActionReq] = None):
     return {"ok": True}
 
 
-MANUAL_BRIDGES: Dict[str, LocalHttpProxyAuthBridge] = {}
+MANUAL_BRIDGES: Dict[str, Any] = {}
 
 
 def _launch_on_interactive_desktop(args: List[str]):

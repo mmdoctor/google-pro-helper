@@ -5,8 +5,6 @@ import asyncio
 import copy
 import json
 import os
-import shutil
-import subprocess
 from pathlib import Path
 import time
 from types import SimpleNamespace
@@ -366,79 +364,6 @@ class ProxyResolutionTests(unittest.TestCase):
         self.assertFalse(result["ok"])
         self.assertIn("FloppyData", result["message"])
         self.build_opener.assert_not_called()
-
-
-class BrowserProxyFeedbackTests(unittest.TestCase):
-    def check_feedback(self, scenario):
-        page = Path(os.environ.get("UI_STABILITY_PAGE", ROOT.parent / "templates/index.html"))
-        script = page.read_text(encoding="utf-8")
-        start = script.index("      async function openBrowser(accountId)")
-        end = script.index("      async function resetAccount", start)
-        function = script[start:end]
-        node = shutil.which("node")
-        self.assertIsNotNone(node, "Node.js is required for browser feedback regression tests")
-        harness = r"""
-const assert = require('node:assert/strict');
-const vm = require('node:vm');
-const scenario = SCENARIO;
-const alerts = [];
-const state = {};
-const timers = [];
-let refreshes = 0;
-let requests = 0;
-const context = {
-  openedBrowserMap: state,
-  fetchState() { refreshes++; },
-  alert(message) { alerts.push(message); },
-  setTimeout(callback) { timers.push(callback); },
-  async fetch(url, options) {
-    requests++;
-    assert.equal(url, '/api/open_browser');
-    assert.equal(options.method, 'POST');
-    assert.equal(JSON.parse(options.body).account_id, 'first');
-    assert.equal(state.first, undefined, 'must not show opened before success');
-    if (scenario === 'network-error') throw new Error('synthetic network failure');
-    return {
-      ok: scenario === 'success',
-      async json() {
-        return scenario === 'success' ? {ok: true} : {detail: 'FloppyData proxy resolution failed'};
-      }
-    };
-  }
-};
-vm.createContext(context);
-vm.runInContext(FUNCTION, context);
-(async () => {
-  await context.openBrowser('first');
-  assert.equal(requests, 1);
-  if (scenario === 'success') {
-    assert.equal(state.first, true);
-    assert.equal(alerts.length, 0);
-    assert.equal(timers.length, 1);
-    timers[0]();
-    assert.equal(state.first, undefined);
-    assert.equal(refreshes, 2);
-  } else {
-    assert.equal(state.first, undefined);
-    assert.equal(alerts.length, 1);
-    assert.equal(timers.length, 0);
-    if (scenario === 'http-error') assert.match(alerts[0], /FloppyData/);
-  }
-})().catch(error => { console.error(error); process.exitCode = 1; });
-"""
-        harness = harness.replace("SCENARIO", json.dumps(scenario)).replace("FUNCTION", json.dumps(function))
-        result = subprocess.run([node, "-"], input=harness, capture_output=True,
-                                text=True, encoding="utf-8", timeout=10)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-
-    def test_http_failure_does_not_show_browser_opened(self):
-        self.check_feedback("http-error")
-
-    def test_network_failure_does_not_show_browser_opened(self):
-        self.check_feedback("network-error")
-
-    def test_success_shows_and_clears_browser_feedback(self):
-        self.check_feedback("success")
 
 
 if __name__ == "__main__":
